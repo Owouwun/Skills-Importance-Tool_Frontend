@@ -25,7 +25,9 @@ const fetchSkills = async () => {
         if (Array.isArray(data) && data.length > 0) {
             // ФОРМАТ A: Ответ - массив, берем первый элемент (корень)
             rootNode = data[0];
-        } else if (data && typeof data.name === 'string' && Array.isArray(data.children)) {
+        } else if (
+            (data && typeof data.name === 'string' && Array.isArray(data.children))
+            || data.children == null) {
             // ФОРМАТ B: Ответ - объект, который сам является корневым узлом
             rootNode = data;
         }
