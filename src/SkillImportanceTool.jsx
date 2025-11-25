@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { RefreshCcw, PlusCircle, Trash2, Edit2, Zap, AlertTriangle } from 'lucide-react';
 
 // === API Configuration ===
-const API_BASE_URL = 'http://localhost:8080/api/skills'; 
+const API_BASE_URL = 'http://localhost:8080/api/skills';
 
 /**
  * 1. Функция для получения дерева навыков
@@ -27,7 +27,7 @@ const fetchSkills = async () => {
             rootNode = data[0];
         } else if (
             (data && typeof data.name === 'string' && Array.isArray(data.children))
-            || data.children == null) {
+            || (data && data.children == null)) {
             // ФОРМАТ B: Ответ - объект, который сам является корневым узлом
             rootNode = data;
         }
@@ -66,6 +66,30 @@ const addSkill = async (newSkillData) => {
     }
 };
 
+/**
+ * 3. Функция для удаления навыка
+ */
+const deleteSkill = async (skillData) => {
+    try {
+        const response = await fetch(API_BASE_URL, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(skillData),
+        });
+
+        if (!response.ok) {
+            const errorText = await response.text();
+            throw new Error(`Ошибка DELETE запроса: ${response.status} - ${errorText}`);
+        }
+
+        return true;
+
+    } catch (error) {
+        console.error("Ошибка удаления навыка:", error);
+        throw new Error(`Не удалось удалить навык: ${error.message}`);
+    }
+};
+
 
 // === Skill Node Component ===
 
@@ -89,10 +113,26 @@ const findNodePath = (currentNode, targetName, currentPath = []) => {
 };
 
 
-const SkillNode = React.memo(({ node, selectedNodeName, onNodeClick }) => {
-    // Внимание: теперь используется node.children вместо node.descendants
+const SkillNode = React.memo(({ 
+    node, 
+    selectedNodeName, 
+    onNodeClick, 
+    onDeleteClick,  // Функция удаления
+    parentPath = [] // Путь к родительскому узлу (для root'а - пустой массив)
+}) => {
+    
     const isSelected = node.name === selectedNodeName;
     const hasChildren = node.children && node.children.length > 0;
+    // Корневой узел - это узел, у которого нет родителя
+    const isRoot = parentPath.length === 0;
+
+    const handleDelete = (e) => {
+        // Останавливаем "всплытие" события, чтобы не сработал onNodeClick
+        e.stopPropagation(); 
+        if (!isRoot && !hasChildren) {
+            onDeleteClick(node.name, parentPath);
+        }
+    };
 
     return (
         <li className="relative">
@@ -114,7 +154,7 @@ const SkillNode = React.memo(({ node, selectedNodeName, onNodeClick }) => {
                     {node.name}
                 </span>
 
-                {/* (Edit/Delete) - В разработке */}
+                {/* (Edit/Delete) */}
                 <div className="ml-auto flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                         className="p-1 rounded-full text-gray-400 hover:text-blue-500 disabled:opacity-30"
@@ -125,8 +165,13 @@ const SkillNode = React.memo(({ node, selectedNodeName, onNodeClick }) => {
                     </button>
                     <button
                         className="p-1 rounded-full text-gray-400 hover:text-red-500 disabled:opacity-30"
-                        title="Удалить (В разработке)"
-                        disabled
+                        title={
+                            isRoot ? "Нельзя удалить корень" :
+                            hasChildren ? "Нельзя удалить узел с дочерними элементами" :
+                            "Удалить навык"
+                        }
+                        disabled={isRoot || hasChildren}
+                        onClick={handleDelete}
                     >
                         <Trash2 className="w-4 h-4" />
                     </button>
@@ -136,15 +181,22 @@ const SkillNode = React.memo(({ node, selectedNodeName, onNodeClick }) => {
             {/* Render Children (Recursive Call) */}
             {hasChildren && (
                 <ul className="ml-6 border-l-2 border-gray-200 dark:border-gray-700 pl-4">
-                    {node.children.map((child) => (
-                        // Используем node.name как часть ключа, чтобы избежать потенциальных конфликтов
-                        <SkillNode
-                            key={`${child.name}-${node.name}`} 
-                            node={child}
-                            selectedNodeName={selectedNodeName}
-                            onNodeClick={onNodeClick}
-                        />
-                    ))}
+                    {node.children.map((child) => {
+                        // Рассчитываем путь для дочернего элемента:
+                        // это путь его родителя + имя его родителя
+                        const childsParentPath = [...parentPath, node.name];
+                        
+                        return (
+                            <SkillNode
+                                key={`${child.name}-${node.name}`} 
+                                node={child}
+                                selectedNodeName={selectedNodeName}
+                                onNodeClick={onNodeClick}
+                                onDeleteClick={onDeleteClick} // Передаем функцию удаления дальше
+                                parentPath={childsParentPath} // Передаем рассчитанный путь
+                            />
+                        );
+                    })}
                 </ul>
             )}
         </li>
@@ -212,7 +264,8 @@ const SkillImportanceTool = () => {
         const pathArray = findNodePath(rootNode, selectedNodeName, []);
         
         if (pathArray === null) {
-            setStatusMessage(`Ошибка: Не удалось найти путь до родителя "${selectedNodeName}".`);
+            setStatusMessage(`Критическая ошибка: Не удалось найти путь до родителя "${selectedNodeName}".`);
+            console.error("findNodePath вернул null для:", selectedNodeName, rootNode);
             return;
         }
         
@@ -245,6 +298,30 @@ const SkillImportanceTool = () => {
             setStatusMessage(`Ошибка при добавлении: ${error.message}`);
         }
     };
+
+    const handleDeleteSkill = async (name, parentPath) => {
+        const skillData = {
+            name: name,
+            path: parentPath
+        };
+
+        setStatusMessage(`Удаление навыка "${name}"...`);
+
+        try {
+            await deleteSkill(skillData);
+
+            if (selectedNodeName === name) {
+                setSelectedNodeName(null);
+            }
+
+            await loadSkills();
+            setStatusMessage(`Навык "${name}" успешно удален. Дерево обновлено.`);
+
+        } catch (error) {
+            setStatusMessage(`Ошибка при удалении: ${error.message}`);
+        }
+    };
+
 
     // --- Render ---
     if (isLoading) {
@@ -308,6 +385,7 @@ const SkillImportanceTool = () => {
                                 node={rootNode}
                                 selectedNodeName={selectedNodeName}
                                 onNodeClick={handleNodeClick}
+                                onDeleteClick={handleDeleteSkill}
                             />
                         </ul>
                     </div>
@@ -358,7 +436,7 @@ const SkillImportanceTool = () => {
                             </button>
                         </form>
                         <p className="text-xs text-gray-500 dark:text-gray-500 mt-4 italic">
-                            После добавления фронтенд немедленно запросит обновленное дерево у бэкенда.
+                            После добавления или удаления фронтенд немедленно запросит обновленное дерево у бэкенда.
                         </p>
                     </div>
                 </div>
